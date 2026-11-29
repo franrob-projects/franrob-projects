@@ -5,6 +5,9 @@ on:
     branches:
       - master
       - main
+    # Log-only daily commits must not build or deploy the site.
+    paths-ignore:
+      - ".github/daily-commits.log"
   pull_request:
     branches:
       - master
