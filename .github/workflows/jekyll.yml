@@ -10,6 +10,9 @@ on:
   # Runs on pushes targeting the default branch
   push:
     branches: ["master"]
+    # Log-only daily commits must not rebuild or deploy the site.
+    paths-ignore:
+      - ".github/daily-commits.log"
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:

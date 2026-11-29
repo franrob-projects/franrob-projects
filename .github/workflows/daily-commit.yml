@@ -1,0 +1,74 @@
+name: Daily commit
+
+# Appends one dated line to .github/daily-commits.log and pushes it to master.
+# There is no `push` trigger, so the commit this workflow creates cannot start
+# another run of itself.
+#
+# 08:17 Europe/Madrid every day, weekends included. `timezone` keeps that clock
+# through CET and CEST. Minute 17 avoids the top of the hour, when GitHub is
+# most likely to delay or drop a scheduled run.
+#   CET (winter, UTC+1): 07:17 UTC
+#   CEST (summer, UTC+2): 06:17 UTC
+
+on:
+  schedule:
+    - cron: "17 8 * * *"
+      timezone: "Europe/Madrid"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-commit
+  cancel-in-progress: false
+
+jobs:
+  commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Append a unique log line and push
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          log=".github/daily-commits.log"
+          mkdir -p .github
+
+          # Date and time in Europe/Madrid, plus the run id, so a same-second
+          # rerun still changes the file. `>>` creates the log if it is missing.
+          stamp="$(TZ=Europe/Madrid date +'%Y-%m-%d %H:%M:%S %Z')"
+          printf '%s run=%s attempt=%s\n' "$stamp" "${GITHUB_RUN_ID}" "${GITHUB_RUN_ATTEMPT}" >> "$log"
+          git add -- "$log"
+
+          # If that write did not change the index, append a unique suffix so
+          # this run still produces a real commit.
+          if git diff --cached --quiet -- "$log"; then
+            printf '%s run=%s attempt=%s extra=%s\n' \
+              "$stamp" "${GITHUB_RUN_ID}" "${GITHUB_RUN_ATTEMPT}" "$(date +%s%N)" >> "$log"
+            git add -- "$log"
+          fi
+
+          git commit -m "chore: daily commit"
+
+          for attempt in 1 2 3; do
+            if git fetch origin master && git rebase origin/master && git push origin HEAD:master; then
+              exit 0
+            fi
+            git rebase --abort >/dev/null 2>&1 || true
+            echo "push attempt ${attempt} did not land; retrying"
+            sleep $((attempt * 2))
+          done
+          echo "failed to push the daily commit to master" >&2
+          exit 1
